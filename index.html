@@ -18,9 +18,7 @@
     }
     canvas {
       display: block;
-      cursor: none;
-      max-width: 100vw;
-      max-height: 100vh;
+      cursor: crosshair;
     }
   </style>
 </head>
@@ -30,18 +28,23 @@
 const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
 
-const W = 800, H = 620;
-canvas.width = W;
+let W = window.innerWidth, H = window.innerHeight;
+canvas.width  = W;
 canvas.height = H;
+canvas.style.width  = W + 'px';
+canvas.style.height = H + 'px';
 
-// Scale canvas to fit viewport while maintaining aspect ratio
 function resize() {
-  const scale = Math.min(window.innerWidth / W, window.innerHeight / H);
-  canvas.style.width  = (W * scale) + 'px';
-  canvas.style.height = (H * scale) + 'px';
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width  = W;
+  canvas.height = H;
+  canvas.style.width  = W + 'px';
+  canvas.style.height = H + 'px';
+  BLOCK_START_X = (W - COLS * (BLOCK_W + BLOCK_GAP) + BLOCK_GAP) / 2;
+  if (paddle) paddle.y = H - 44;
 }
 window.addEventListener('resize', resize);
-resize();
 
 // ── Audio ──────────────────────────────────────────────────────────────────
 let audioCtx;
@@ -72,7 +75,7 @@ const POWERUP_TYPES = ['wide','multi','slow','life','laser'];
 
 const BLOCK_W = 68, BLOCK_H = 22, BLOCK_GAP = 6;
 const COLS = 10;
-const BLOCK_START_X = (W - COLS * (BLOCK_W + BLOCK_GAP) + BLOCK_GAP) / 2;
+let BLOCK_START_X = (W - COLS * (BLOCK_W + BLOCK_GAP) + BLOCK_GAP) / 2;
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 function rand(a, b) { return a + Math.random() * (b - a); }
