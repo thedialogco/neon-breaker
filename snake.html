@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NEON SNAKE</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #020208;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      font-family: monospace;
+      overflow: hidden;
+    }
+    canvas { display: block; }
+  </style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const CELL = 20;
+const COLS = 30;
+const ROWS = 26;
+const GW   = COLS * CELL;
+const GH   = ROWS * CELL;
+const HUD_H = 50;
+const W = GW;
+const H = GH + HUD_H;
+
+const canvas = document.getElementById('c');
+const ctx    = canvas.getContext('2d');
+canvas.width  = W;
+canvas.height = H;
+
+function scaleCanvas() {
+  const scale = Math.min(window.innerWidth / W, window.innerHeight / H, 1.5);
+  canvas.style.width  = (W * scale) + 'px';
+  canvas.style.height = (H * scale) + 'px';
+}
+scaleCanvas();
+window.addEventListener('resize', scaleCanvas);
+
+// ── Audio ──────────────────────────────────────────────────────────────────
+let audioCtx;
+function getAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  return audioCtx;
+}
+function beep(freq, dur, type = 'square', vol = 0.15) {
+  try {
+    const ac = getAudio();
+    const osc = ac.createOscillator();
+    const g   = ac.createGain();
+    osc.connect(g); g.connect(ac.destination);
+    osc.type = type;
+    osc.frequency.value = freq;
+    g.gain.setValueAtTime(vol, ac.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + dur);
+    osc.start(); osc.stop(ac.currentTime + dur);
+  } catch (_) {}
+}
+
+// ── State ──────────────────────────────────────────────────────────────────
+const STATE = { MENU: 0, PLAYING: 1, GAME_OVER: 2 };
+let state   = STATE.MENU;
+let score   = 0;
+let hiScore = +localStorage.getItem('snake_hi') || 0;
+let frame   = 0;
+
+// ── Directions ─────────────────────────────────────────────────────────────
+const UP    = { x: 0,  y: -1 };
+const DOWN  = { x: 0,  y:  1 };
+const LEFT  = { x: -1, y:  0 };
+const RIGHT = { x: 1,  y:  0 };
+
+let snake, dir, nextDir, food, gameSpeed, tickCount, growing, particles;
+
+// ── Particles ──────────────────────────────────────────────────────────────
+class Particle {
+  constructor(x, y, color) {
+    this.x = x; this.y = y;
+    this.vx = (Math.random() - 0.5) * 6;
+    this.vy = (Math.random() - 0.5) * 6;
+    this.life = 1;
+    this.decay = 0.03 + Math.random() * 0.03;
+    this.r = 2 + Math.random() * 2;
+    this.color = color;
+  }
+  update() {
+    this.x += this.vx; this.y += this.vy;
+    this.vy += 0.1;
+    this.life -= this.decay;
+  }
+  draw() {
+    ctx.save();
+    ctx.globalAlpha = this.life;
+    ctx.shadowColor = this.color; ctx.shadowBlur = 8;
+    ctx.fillStyle   = this.color;
+    ctx.beginPath(); ctx.arc(this.x, this.y, this.r, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+}
+
+// ── Init ───────────────────────────────────────────────────────────────────
+function initGame() {
+  snake = [
+    { x: 15, y: 13 },
+    { x: 14, y: 13 },
+    { x: 13, y: 13 },
+  ];
+  dir       = RIGHT;
+  nextDir   = RIGHT;
+  growing   = 0;
+  score     = 0;
+  gameSpeed = 8;   // frames between moves (lower = faster)
+  tickCount = 0;
+  particles = [];
+  spawnFood();
+}
+
+function spawnFood() {
+  let pos;
+  do {
+    pos = { x: Math.floor(Math.random() * COLS), y: Math.floor(Math.random() * ROWS) };
+  } while (snake.some(s => s.x === pos.x && s.y === pos.y));
+  food = pos;
+}
+
+// ── Update ─────────────────────────────────────────────────────────────────
+function update() {
+  frame++;
+  if (state !== STATE.PLAYING) return;
+
+  particles.forEach(p => p.update());
+  particles = particles.filter(p => p.life > 0);
+
+  tickCount++;
+  if (tickCount < gameSpeed) return;
+  tickCount = 0;
+
+  dir = nextDir;
+
+  const head = { x: snake[0].x + dir.x, y: snake[0].y + dir.y };
+
+  // Wall collision
+  if (head.x < 0 || head.x >= COLS || head.y < 0 || head.y >= ROWS) {
+    gameOver(); return;
+  }
+
+  // Self collision
+  if (snake.some(s => s.x === head.x && s.y === head.y)) {
+    gameOver(); return;
+  }
+
+  snake.unshift(head);
+
+  // Food collision
+  if (head.x === food.x && head.y === food.y) {
+    score++;
+    growing += 2;
+    if (score > hiScore) { hiScore = score; localStorage.setItem('snake_hi', hiScore); }
+    if (score % 5 === 0 && gameSpeed > 3) gameSpeed--;
+
+    // Burst particles at food location
+    const fx = food.x * CELL + CELL / 2;
+    const fy = HUD_H + food.y * CELL + CELL / 2;
+    for (let i = 0; i < 12; i++) particles.push(new Particle(fx, fy, '#ff4488'));
+
+    beep(300 + score * 15, 0.1, 'sine', 0.2);
+    spawnFood();
+  }
+
+  if (growing > 0) growing--;
+  else snake.pop();
+}
+
+function gameOver() {
+  beep(110, 0.6, 'sawtooth', 0.3);
+  state = STATE.GAME_OVER;
+}
+
+// ── Drawing ────────────────────────────────────────────────────────────────
+function drawBg() {
+  ctx.fillStyle = '#07071a';
+  ctx.fillRect(0, HUD_H, GW, GH);
+
+  ctx.strokeStyle = 'rgba(40,60,180,0.06)';
+  ctx.lineWidth = 0.5;
+  for (let x = 0; x <= COLS; x++) {
+    ctx.beginPath(); ctx.moveTo(x * CELL, HUD_H); ctx.lineTo(x * CELL, HUD_H + GH); ctx.stroke();
+  }
+  for (let y = 0; y <= ROWS; y++) {
+    ctx.beginPath(); ctx.moveTo(0, HUD_H + y * CELL); ctx.lineTo(GW, HUD_H + y * CELL); ctx.stroke();
+  }
+
+  ctx.save();
+  ctx.shadowColor = '#0033bb'; ctx.shadowBlur = 14;
+  ctx.strokeStyle = '#0033bb'; ctx.lineWidth = 2;
+  ctx.strokeRect(1, HUD_H + 1, GW - 2, GH - 2);
+  ctx.restore();
+}
+
+function drawHUD() {
+  ctx.fillStyle = '#07071a';
+  ctx.fillRect(0, 0, W, HUD_H);
+
+  ctx.save();
+  ctx.shadowColor = '#00f5ff'; ctx.shadowBlur = 10;
+  ctx.fillStyle   = '#00f5ff'; ctx.font = 'bold 18px monospace'; ctx.textAlign = 'left';
+  ctx.fillText(`SCORE ${score}`, 14, 30);
+
+  ctx.fillStyle = 'rgba(200,200,255,0.45)'; ctx.shadowBlur = 0;
+  ctx.font = '12px monospace';
+  ctx.fillText(`BEST ${hiScore}`, 14, 46);
+
+  ctx.shadowColor = '#00ff88'; ctx.shadowBlur = 14;
+  ctx.fillStyle   = '#00ff88'; ctx.font = 'bold 22px monospace'; ctx.textAlign = 'center';
+  ctx.fillText('NEON SNAKE', W / 2, 32);
+
+  ctx.shadowColor = '#ffcc00'; ctx.shadowBlur = 10;
+  ctx.fillStyle   = '#ffcc00'; ctx.font = 'bold 18px monospace'; ctx.textAlign = 'right';
+  ctx.fillText(`LEN ${snake ? snake.length : 3}`, W - 14, 30);
+
+  ctx.restore();
+}
+
+function drawSnake() {
+  for (let i = snake.length - 1; i >= 0; i--) {
+    const seg    = snake[i];
+    const isHead = i === 0;
+    const t      = i / snake.length;
+    const x      = seg.x * CELL;
+    const y      = HUD_H + seg.y * CELL;
+
+    const hue   = 140 - t * 50;
+    const light = isHead ? 65 : Math.max(35, 55 - t * 25);
+    const color = `hsl(${hue}, 100%, ${light}%)`;
+
+    ctx.save();
+    ctx.shadowColor = isHead ? '#00ff88' : '#007744';
+    ctx.shadowBlur  = isHead ? 18 : 6;
+    ctx.fillStyle   = color;
+    const r = isHead ? 5 : 3;
+    ctx.beginPath(); ctx.roundRect(x + 2, y + 2, CELL - 4, CELL - 4, r); ctx.fill();
+    ctx.restore();
+
+    // Eyes on head
+    if (isHead) {
+      ctx.save();
+      ctx.fillStyle  = '#020208';
+      ctx.shadowBlur = 0;
+      let e1, e2;
+      if (dir === RIGHT)     { e1 = {x: x+14, y: y+6};  e2 = {x: x+14, y: y+13}; }
+      else if (dir === LEFT) { e1 = {x: x+5,  y: y+6};  e2 = {x: x+5,  y: y+13}; }
+      else if (dir === UP)   { e1 = {x: x+6,  y: y+5};  e2 = {x: x+13, y: y+5};  }
+      else                   { e1 = {x: x+6,  y: y+14}; e2 = {x: x+13, y: y+14}; }
+      ctx.beginPath(); ctx.arc(e1.x, e1.y, 2.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(e2.x, e2.y, 2.5, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+  }
+}
+
+function drawFood() {
+  const fx     = food.x * CELL + CELL / 2;
+  const fy     = HUD_H + food.y * CELL + CELL / 2;
+  const pulse  = Math.sin(frame * 0.12) * 1.5;
+  const radius = 6.5 + pulse;
+
+  ctx.save();
+  ctx.shadowColor = '#ff4488'; ctx.shadowBlur = 18 + pulse * 2;
+  ctx.fillStyle   = '#ff4488';
+  ctx.beginPath(); ctx.arc(fx, fy, radius, 0, Math.PI * 2); ctx.fill();
+
+  ctx.shadowBlur  = 0;
+  ctx.fillStyle   = 'rgba(255,255,255,0.55)';
+  ctx.beginPath(); ctx.arc(fx - 2, fy - 2, 2.5, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function drawMenu() {
+  ctx.fillStyle = '#020208'; ctx.fillRect(0, 0, W, H);
+  drawBg();
+  ctx.save(); ctx.textAlign = 'center';
+
+  const t = frame * 0.02;
+  ctx.shadowColor = '#00ff88'; ctx.shadowBlur = 28 + Math.sin(t) * 10;
+  ctx.fillStyle   = '#00ff88'; ctx.font = 'bold 70px monospace';
+  ctx.fillText('NEON', W / 2, H / 2 - 80);
+
+  ctx.fillStyle   = '#ff4488'; ctx.shadowColor = '#ff4488';
+  ctx.font = 'bold 70px monospace';
+  ctx.fillText('SNAKE', W / 2, H / 2 - 8);
+
+  ctx.shadowBlur = 0; ctx.fillStyle = 'rgba(200,220,255,0.8)';
+  ctx.font = '15px monospace';
+  ctx.fillText('Use arrow keys to control the snake', W / 2, H / 2 + 50);
+  ctx.fillText('Eat fruit to grow longer', W / 2, H / 2 + 72);
+  ctx.fillText('Avoid the walls and your own tail', W / 2, H / 2 + 94);
+
+  if (Math.floor(frame / 28) % 2 === 0) {
+    ctx.fillStyle = '#ffff00'; ctx.shadowColor = '#ffff00'; ctx.shadowBlur = 14;
+    ctx.font = 'bold 20px monospace';
+    ctx.fillText('PRESS ANY ARROW KEY TO START', W / 2, H / 2 + 136);
+  }
+
+  if (hiScore > 0) {
+    ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.shadowBlur = 0;
+    ctx.font = '14px monospace';
+    ctx.fillText(`HIGH SCORE: ${hiScore} fruit`, W / 2, H / 2 + 168);
+  }
+
+  ctx.restore();
+}
+
+function drawGameOver() {
+  ctx.fillStyle = '#020208'; ctx.fillRect(0, 0, W, H);
+  drawBg();
+  ctx.save(); ctx.textAlign = 'center';
+
+  const t = frame * 0.03;
+  ctx.shadowColor = '#ff0055'; ctx.shadowBlur = 28 + Math.sin(t) * 8;
+  ctx.fillStyle   = '#ff0055'; ctx.font = 'bold 56px monospace';
+  ctx.fillText('GAME OVER', W / 2, H / 2 - 70);
+
+  ctx.shadowColor = '#ffcc00'; ctx.shadowBlur = 12;
+  ctx.fillStyle   = '#ffcc00'; ctx.font = 'bold 26px monospace';
+  ctx.fillText(`FRUIT EATEN: ${score}`, W / 2, H / 2 - 10);
+
+  ctx.fillStyle = 'rgba(200,220,255,0.7)'; ctx.shadowBlur = 0;
+  ctx.font = '18px monospace';
+  ctx.fillText(`SNAKE LENGTH: ${snake ? snake.length : 0}`, W / 2, H / 2 + 26);
+
+  ctx.fillStyle = 'rgba(200,220,255,0.5)'; ctx.font = '15px monospace';
+  ctx.fillText(`BEST: ${hiScore} fruit`, W / 2, H / 2 + 56);
+
+  if (Math.floor(frame / 28) % 2 === 0) {
+    ctx.fillStyle = '#ffffff'; ctx.shadowBlur = 5; ctx.shadowColor = '#ffffff';
+    ctx.font = '18px monospace';
+    ctx.fillText('PRESS ANY ARROW KEY TO PLAY AGAIN', W / 2, H - 22);
+  }
+
+  ctx.restore();
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+
+  if (state === STATE.MENU)      { drawMenu();     return; }
+  if (state === STATE.GAME_OVER) { drawGameOver(); return; }
+
+  drawBg();
+  drawFood();
+  drawSnake();
+  particles.forEach(p => p.draw());
+  drawHUD();
+}
+
+// ── Game loop ──────────────────────────────────────────────────────────────
+function loop() { update(); draw(); requestAnimationFrame(loop); }
+
+// ── Input ──────────────────────────────────────────────────────────────────
+const ARROW_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+
+window.addEventListener('keydown', e => {
+  getAudio();
+  if (ARROW_KEYS.includes(e.key)) e.preventDefault();
+
+  if (state === STATE.MENU && ARROW_KEYS.includes(e.key)) {
+    state = STATE.PLAYING;
+    initGame();
+    return;
+  }
+
+  if (state === STATE.GAME_OVER && ARROW_KEYS.includes(e.key)) {
+    state = STATE.PLAYING;
+    initGame();
+    return;
+  }
+
+  if (state === STATE.PLAYING) {
+    if (e.key === 'ArrowUp'    && dir !== DOWN)  nextDir = UP;
+    if (e.key === 'ArrowDown'  && dir !== UP)    nextDir = DOWN;
+    if (e.key === 'ArrowLeft'  && dir !== RIGHT) nextDir = LEFT;
+    if (e.key === 'ArrowRight' && dir !== LEFT)  nextDir = RIGHT;
+  }
+});
+
+loop();
+</script>
+</body>
+</html>
